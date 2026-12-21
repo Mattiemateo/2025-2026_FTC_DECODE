@@ -124,23 +124,38 @@ The levels are tuned to the Roermond numbers in the team strategy: about 1 teleo
 
 ## Tuning the driving to the real robot
 
-Driving speed, braking and turning come from the `DRIVE_DEFAULTS` block at the top of the script. Its names match the Pedro tuner output. The speeds are still guesses; the odometry values are the tuned ones from 2026-11-19.
+Driving speed, braking and turning come from the `DRIVE_DEFAULTS` block at the top of the script. Its names match the Pedro tuner output.
 
-**Quickest way to match the robot:** run **BIOBUZZ Drive Feel Test** on the robot. It needs about 4 tiles of clear floor around the start spot; press Cross for each of its 5 full-power runs. Then copy its last telemetry lines (`maxAchievableForwardVelocity: …`, `brakeDeceleration: …` and so on) into *Robot calibration* and press Apply. If a run says *STILL SPEEDING UP*, raise `RUN_IN` (or `SPIN_SEC` for the spin) and run it again.
+- **Measured:** top speeds and braking come from the Foresight Tuner (2026-12): 68.4 in/s forward, 34.9 in/s sideways (half as fast), and the brake and coast coefficients. The odometry values come from the 2026-11-19 calibration.
+- **Still guesses:** time to full speed and turn rate.
+- **What braking looks like:** from the TeleOp's 80% speed the robot stops in about 11 in. driving forward and about 3 in. strafing. A full-speed spin coasts about 23° after you let go.
+
+**To measure the two guesses:** run **BIOBUZZ Drive Feel Test** on the robot.
+1. Clear about 4 tiles of floor around the start spot.
+2. Press Cross for each of its 5 full-power runs.
+3. Paste its `accelerationTime` and `maxTurnRate` lines into *Robot calibration* and press Apply. Its `brakeDeceleration` line is only used if the Foresight brake coefficients are empty.
+
+If a run says *STILL SPEEDING UP*, raise `RUN_IN` (or `SPIN_SEC` for the spin) and run it again.
 
 You can also update the numbers in one of two ways:
 
-- **In the game:** open *Robot calibration* in the side panel. Paste the Foresight Tuner output, the Two Wheel Tuner output, or all of `pedro/Constants.java`, and press **Apply**. Or type the numbers in. They are saved in that browser only; **Reset to defaults** goes back to the file.
+- **In the game:** open *Robot calibration* in the side panel. Paste the Foresight Tuner output, the Two Wheel Tuner output, or all of `pedro/Constants.java`, and press **Apply**. `Matrix.diag(…)` and `Vector2D.cartesian(…)` lines are read too. Or type the numbers in. They are saved in that browser only; **Reset to defaults** goes back to the file.
 - **For everyone:** edit `DRIVE_DEFAULTS` in `index.html` and commit.
+
+Browsers that saved the old guessed speeds (60 and 48 in/s) switch to the measured ones automatically. Values a driver typed in themselves stay.
 
 | Value | From |
 | --- | --- |
-| `maxAchievableForwardVelocity`, `maxAchievableStrafeVelocity` | Foresight Tuner: top speed at full power (the TeleOp drives at 80% of this) |
-| `naturalForwardDeceleration`, `naturalStrafeDeceleration` | Foresight Tuner: these are measured **coasting** (FLOAT), so the game uses them only as the lowest braking value and for the strafe/forward ratio |
-| `brakeDeceleration` | Measure it: the TeleOp uses BRAKE. Drive at speed *v*, let go, measure the stopping distance *d*: *v*² ÷ (2*d*) |
-| `maxTurnRate` | Measure it: spin at full right stick for 5 s, count turns: turns × 360 ÷ 5 × 1.25 (the 1.25 undoes the TeleOp's 80%) |
-| `accelerationTime` | Seconds from standstill to full speed (stopwatch or video) |
+| `maxAchievableForwardVelocity`, `maxAchievableStrafeVelocity` | Foresight Tuner: top speed at full power. The TeleOp drives at 80% of this |
+| `linearBrakeForward/Strafe`, `quadraticBrakeForward/Strafe` | Foresight Tuner's `linearBrakeCoefficients` / `quadraticBrakeCoefficients` (`Matrix.diag(forward, strafe)`). Stopping distance = linear × *v* + quadratic × *v*², the same model Pedro uses |
+| `headingBrakeLinear`, `headingBrakeQuadratic` | Foresight Tuner's `headingBrakeCoefficients`. The same model for turning, in radians |
+| `naturalForwardDeceleration`, `naturalStrafeDeceleration` | Foresight Tuner: deceleration while **coasting**. Used as the lowest braking value |
+| `brakeDeceleration` | Only used without the brake coefficients (Drive Feel Test, or *v*² ÷ (2 × stopping distance)) |
+| `maxTurnRate` | Drive Feel Test. Or spin at full right stick for 5 s and count turns: turns × 360 ÷ 5 × 1.25 (the 1.25 undoes the TeleOp's 80%) |
+| `accelerationTime` | Drive Feel Test: seconds from standstill to full speed |
 | `forwardTicksToInches`, `strafeTicksToInches` | Two Wheel Tuner (`TwoWheelConfig`) |
+
+**NPC robots:** their speed is a fraction of the measured top speed. The fractions were lowered so the pace stays as tuned.
 
 **Odometry:** the robot uses two goBILDA 4-Bar pods plus the Control Hub IMU, with no Pinpoint. The pods were tuned on 2026-11-19 (Two Wheel Tuner plus the Odometry Tile Test): forward 0.0019494 and strafe 0.0018892 in/tick.
 - **Calibrated pods (the default *Odometry drift* setting):** the simulated pods count like the real ones measured in the tile test, and are read through your ticks-to-inches values. With the tuned values, odometry only drifts by the IMU. Paste a wrong value, such as the old 0.00357 strafe, to see it throw off odometry aim and the shot lead.

@@ -2,7 +2,10 @@ package org.firstinspires.ftc.teamcode.pedro;
 
 import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.algorithm.ForesightConfig;
+import com.pedropathing.controllers.Controller;
 import com.pedropathing.follower.Follower;
+import com.pedropathing.math.Matrix;
+import com.pedropathing.math.Vector2D;
 import com.pedropathing.revhub.drivetrains.Mecanum;
 import com.pedropathing.revhub.drivetrains.MecanumConfig;
 import com.pedropathing.revhub.localizers.Encoder;
@@ -50,8 +53,31 @@ public class Constants {
                 RevHubOrientationOnRobot.UsbFacingDirection.UP)));
     });
 
+    // Foresight Tuner output, 2026-12 (after the 2026-11-19 odometry calibration). Only Pedro's
+    // follower (Tuning > Tests) uses this; the BIOBUZZ TeleOp and autonomous drive on their own.
+    // The practice game (practice-sim) uses the max velocities and the brake/coast coefficients.
     public static ForesightConfig foresightConfig = new ForesightConfig(c -> {
-        // Paste Foresight Tuner output here after tuning the localizer.
+        Controller primaryTranslationalForward = Controller.proportional(0.3848933991573198);
+        Controller secondaryTranslationalForward = Controller.proportional(0.14220782644759106);
+        Controller primaryTranslationalLateral = Controller.proportional(1.0506875975072207);
+        Controller secondaryTranslationalLateral = Controller.proportional(0.38820099238925004);
+
+        c.forwardTranslational.set(Controller.piecewise(secondaryTranslationalForward).put(2.5, primaryTranslationalForward));
+        c.strafeTranslational.set(Controller.piecewise(secondaryTranslationalLateral).put(2.5, primaryTranslationalLateral));
+
+        c.coast.set(Controller.proportionalFeedforward(0.015222960968367784));
+        c.brake.set(Controller.proportionalFeedforward(0.012939516823112616));
+
+        c.headingFeedback.set(Controller.proportional(8.188459798572191));
+        c.headingBrakeCoefficients.set(Vector2D.cartesian(0.05404904454416985, 0.0104722592417716));
+
+        c.linearBrakeCoefficients.set(Matrix.diag(0.09841625602340393, 0.04264952891702582));
+        c.quadraticBrakeCoefficients.set(Matrix.diag(0.0017663833727868663, 0.0026459605190973074));
+
+        c.maxAchievableForwardVelocity.set(68.37430635158357);
+        c.maxAchievableStrafeVelocity.set(34.93641139023025);
+        c.naturalForwardDeceleration.set(45.803291908000894);
+        c.naturalStrafeDeceleration.set(99.99542987789947);
     });
 
     public static Mecanum createDrivetrain(HardwareMap hardwareMap) {
