@@ -120,9 +120,7 @@
     <div class="note" id="calMsg"></div>
     <table id="calFields" class="cal"></table>
     <div class="note">
-      <b>Braking:</b> the TeleOp uses BRAKE, but the Foresight Tuner measures deceleration while coasting (FLOAT), so real stops are quicker.
-      To measure braking: drive full speed (or 80% in the TeleOp), let go, measure the stopping distance <i>d</i> and use <i>v</i>² ÷ (2 × <i>d</i>).
-      Coast deceleration is the lower limit; if both coast values are set, strafing brakes in the same ratio.<br>
+      <b>Braking:</b> from the Foresight Tuner's brake coefficients: the robot stops in <i>linear</i> × <i>v</i> + <i>quadratic</i> × <i>v</i>² inches (about 11 in. forward and 3 in. sideways from the TeleOp's 80% speed). Coasting deceleration is the floor. Paste the whole <code>foresightConfig</code> block and Apply picks them all up. Without the coefficients the sim uses the single braking value.<br>
       <b>Turn rate:</b> spin in place at full right stick for 5 s and count turns (turns × 360 ÷ 5 × 1.25, because the TeleOp caps at 80%).<br>
       <b>Odometry:</b> with Odometry drift on "Calibrated pods", the simulated pods count like the real ones did in the Odometry Tile Test (2026-11-19) and are read through the ticks-to-inches above, so with the tuned values odometry only drifts by the IMU. Paste a wrong value to see what it does to aim and shot lead.<br>
       <b>Measure the rest:</b> run <b>BIOBUZZ Drive Feel Test</b> on the robot and paste its last telemetry lines here.
@@ -240,13 +238,19 @@ const BENCHMARKS = [[13, 'must-have'], [35, 'top-4 seed'], [70, 'Energizers leve
 // straight from pedro/Constants.java. Settings > Robot calibration overrides these in the browser.
 // ============================================================================
 const DRIVE_DEFAULTS = {
-  maxAchievableForwardVelocity: 60,   // in/s at full power forward (Foresight Tuner). Not tuned yet: guess
-  maxAchievableStrafeVelocity: 48,    // in/s at full power strafe (Foresight Tuner). Not tuned yet: guess
-  naturalForwardDeceleration: null,   // in/s² coasting / FLOAT (Foresight Tuner). Lower limit for braking
-  naturalStrafeDeceleration: null,    // in/s² coasting / FLOAT (Foresight Tuner)
-  brakeDeceleration: 180,             // in/s² when the sticks are released (BRAKE). Guess: measure it
-  accelerationTime: 0.35,             // s from standstill to full speed. Guess
-  maxTurnRate: 300,                   // deg/s at full turn power. Guess
+  // Foresight Tuner, 2026-12 (pedro/Constants.java foresightConfig)
+  maxAchievableForwardVelocity: 68.37430635158357, // in/s at full power forward
+  maxAchievableStrafeVelocity: 34.93641139023025,  // in/s at full power sideways
+  naturalForwardDeceleration: 45.803291908000894,  // in/s² coasting; also the floor for braking
+  naturalStrafeDeceleration: 99.99542987789947,    // in/s² coasting sideways
+  // Braking: stopping distance = linear * v + quadratic * v * |v| (Pedro's getBrakeDisplacement),
+  // per axis in inches; heading in radians from rad/s. linearBrakeCoefficients = Matrix.diag(forward, strafe).
+  linearBrakeForward: 0.09841625602340393, linearBrakeStrafe: 0.04264952891702582,
+  quadraticBrakeForward: 0.0017663833727868663, quadraticBrakeStrafe: 0.0026459605190973074,
+  headingBrakeLinear: 0.05404904454416985, headingBrakeQuadratic: 0.0104722592417716,
+  brakeDeceleration: null,            // in/s², only used when the brake coefficients are empty
+  accelerationTime: 0.35,             // s from standstill to full speed. Guess (Drive Feel Test measures it)
+  maxTurnRate: 300,                   // deg/s at full turn power. Guess (Drive Feel Test measures it)
   forwardTicksToInches: 0.0019494, // TwoWheelConfig, Two Wheel Tuner + Odometry Tile Test 2026-11-19
   strafeTicksToInches: 0.0018892,  // TwoWheelConfig, Two Wheel Tuner + Odometry Tile Test 2026-11-19
 };
@@ -258,6 +262,10 @@ try {
   const saved = JSON.parse(localStorage.getItem('biobuzz-sim-drive') || '{}');
   // Saved before the 2026-11-19 pod calibration: drop the old, wrong ticks-to-inches, keep the rest
   if (saved.strafeTicksToInches === 0.003571875173051589) { delete saved.strafeTicksToInches; delete saved.forwardTicksToInches; }
+  // Saved before the Foresight Tuner ran: drop the old guessed defaults so the measured values apply
+  const oldGuesses = { maxAchievableForwardVelocity: 60, maxAchievableStrafeVelocity: 48, naturalForwardDeceleration: null,
+    naturalStrafeDeceleration: null, brakeDeceleration: 180 };
+  for (const [k, v] of Object.entries(oldGuesses)) if (k in saved && saved[k] === v) delete saved[k];
   Object.assign(DRIVE, saved);
 } catch (e) {}
 
@@ -1002,13 +1010,11 @@ function physics(dt) {
     wt += dd.yawAtFullForward * vf / D.maxAchievableForwardVelocity + dd.yawAtFullStrafe * vs / D.maxAchievableStrafeVelocity;
   }
   const h = R.h * D2R, c = Math.cos(h), s = Math.sin(h);
-  const b = brakeDecels();
   // Speed up and slow down in the robot frame, so momentum carries through turns.
   let cf = R.vx * c + R.vy * s, cr = R.vx * s - R.vy * c;
-  cf = approach(cf, vfd, D.maxAchievableForwardVelocity / D.accelerationTime, b.forward, dt);
-  cr = approach(cr, vsd, D.maxAchievableStrafeVelocity / D.accelerationTime, b.strafe, dt);
-  const turnAcc = D.maxTurnRate / D.accelerationTime;
-  R.w = approach(R.w, -wt, turnAcc, turnAcc * b.forward / (D.maxAchievableForwardVelocity / D.accelerationTime), dt);
+  cf = approach(cf, vfd, D.maxAchievableForwardVelocity / D.accelerationTime, brakeDecelAt('forward', cf), dt);
+  cr = approach(cr, vsd, D.maxAchievableStrafeVelocity / D.accelerationTime, brakeDecelAt('strafe', cr), dt);
+  R.w = approach(R.w, -wt, D.maxTurnRate / D.accelerationTime, turnBrakeDecelAt(R.w), dt);
   R.vx = cf * c + cr * s; R.vy = cf * s - cr * c;
   const ox = R.x, oy = R.y, oh = R.h;
   R.x += R.vx * dt; R.y += R.vy * dt; R.h += R.w * dt;
@@ -1077,11 +1083,31 @@ function approach(cur, target, acc, dec, dt) {
   const step = (speedingUp ? acc : dec) * dt;
   return Math.abs(target - cur) <= step ? target : cur + Math.sign(target - cur) * step;
 }
+// Braking deceleration at speed v (in/s, one axis). Foresight's brake model says the robot stops in
+// d(v) = a*v + b*v^2, which is a deceleration of v / (a + 2*b*v). Coasting friction is the floor.
+function brakeDecelAt(axis, v) {
+  const D = DRIVE, fwd = axis === 'forward';
+  const a = fwd ? D.linearBrakeForward : D.linearBrakeStrafe, b = fwd ? D.quadraticBrakeForward : D.quadraticBrakeStrafe;
+  const natural = (fwd ? D.naturalForwardDeceleration : D.naturalStrafeDeceleration) || 0;
+  const speed = Math.abs(v);
+  let dec;
+  if (a > 0 || b > 0) dec = speed / ((a || 0) + 2 * (b || 0) * speed);
+  else { // no Foresight braking: constant guess, strafe scaled like coasting
+    const base = D.brakeDeceleration || 180, nf = D.naturalForwardDeceleration, ns = D.naturalStrafeDeceleration;
+    dec = fwd ? base : base * (nf > 0 && ns > 0 ? ns / nf : D.maxAchievableStrafeVelocity / D.maxAchievableForwardVelocity);
+  }
+  return Math.max(dec || 0, natural, 5);
+}
+// Turning: Foresight's heading brake model in radians, d(w) = a*w + b*w^2.
+function turnBrakeDecelAt(wDeg) {
+  const a = DRIVE.headingBrakeLinear, b = DRIVE.headingBrakeQuadratic, w = Math.abs(wDeg) * D2R;
+  if (!(a > 0 || b > 0)) return DRIVE.maxTurnRate / DRIVE.accelerationTime * 1.5;
+  return Math.max(w / ((a || 0) + 2 * (b || 0) * w) * R2D, 90);
+}
+// One representative braking value (the TeleOp's 80% top speed) for the NPC robots.
 function brakeDecels() {
-  const nf = DRIVE.naturalForwardDeceleration, ns = DRIVE.naturalStrafeDeceleration;
-  const forward = Math.max(DRIVE.brakeDeceleration, nf || 0);
-  const ratio = nf > 0 && ns > 0 ? ns / nf : DRIVE.maxAchievableStrafeVelocity / DRIVE.maxAchievableForwardVelocity;
-  return { forward, strafe: Math.max(forward * ratio, ns || 0) };
+  return { forward: brakeDecelAt('forward', 0.8 * DRIVE.maxAchievableForwardVelocity),
+           strafe: brakeDecelAt('strafe', 0.8 * DRIVE.maxAchievableStrafeVelocity) };
 }
 function configDrift() {
   return { fwd: DRIVE.forwardTicksToInches / POD_TRUE_INCHES_PER_TICK.forward, str: DRIVE.strafeTicksToInches / POD_TRUE_INCHES_PER_TICK.strafe, hdg: 0.002 };
@@ -1250,8 +1276,8 @@ function robotOverlapsZone(z, R = S.robot) {
 // Paced against Roermond: a slow bot manages about 1 teleop TIP, a quick one 2-3 (Energizers level).
 // pickup: s spent settling each ball into the robot, settle: s lining up before the first shot.
 const NPC_LEVELS = {
-  easy:   { speed: 0.35, aimIn: 7, shootEvery: 0.8, turn: 0.5, pickup: 6, settle: 5 },
-  strong: { speed: 0.5, aimIn: 2.5, shootEvery: 0.45, turn: 0.8, pickup: 3.2, settle: 3 },
+  easy:   { speed: 0.31, aimIn: 7, shootEvery: 0.8, turn: 0.5, pickup: 6, settle: 5 },   // speed: fraction of top speed
+  strong: { speed: 0.44, aimIn: 2.5, shootEvery: 0.45, turn: 0.8, pickup: 3.2, settle: 3 },
 };
 function makeNpcs(opp) {
   const al = S.alliance, auto = settings.start === 'auto1';
@@ -1864,7 +1890,13 @@ const CAL_FIELDS = [
   ['maxAchievableStrafeVelocity', 'Max strafe speed', 'in/s', 'Foresight Tuner'],
   ['naturalForwardDeceleration', 'Coast decel, forward', 'in/s²', 'Foresight Tuner', true],
   ['naturalStrafeDeceleration', 'Coast decel, strafe', 'in/s²', 'Foresight Tuner', true],
-  ['brakeDeceleration', 'Braking decel', 'in/s²', 'measure (see below)'],
+  ['linearBrakeForward', 'Brake linear, forward', 's', 'Foresight Tuner', true],
+  ['linearBrakeStrafe', 'Brake linear, strafe', 's', 'Foresight Tuner', true],
+  ['quadraticBrakeForward', 'Brake quadratic, forward', 's²/in', 'Foresight Tuner', true],
+  ['quadraticBrakeStrafe', 'Brake quadratic, strafe', 's²/in', 'Foresight Tuner', true],
+  ['headingBrakeLinear', 'Turn brake linear', 's', 'Foresight Tuner', true],
+  ['headingBrakeQuadratic', 'Turn brake quadratic', 's²/rad', 'Foresight Tuner', true],
+  ['brakeDeceleration', 'Braking decel (without the coefficients)', 'in/s²', 'Drive Feel Test', true],
   ['accelerationTime', 'Time to full speed', 's', 'guess / stopwatch'],
   ['maxTurnRate', 'Max turn rate', '°/s', 'measure (see below)'],
   ['forwardTicksToInches', 'forwardTicksToInches', 'in/tick', 'Two Wheel Tuner'],
@@ -1891,13 +1923,27 @@ for (const [k, , , , optional] of CAL_FIELDS) {
     refreshCal();
   });
 }
-// Reads "name.set(1.23)", "name: 1.23", "name = 1.23" or '"name", 1.23' for every calibration name.
+// Reads "name.set(1.23)", "name: 1.23", "name = 1.23" or '"name", 1.23' for every calibration name,
+// Foresight's Matrix.diag(forward, strafe) / Vector2D.cartesian(linear, quadratic) lines, and the
+// tuner's result names (forwardBrakingLinearCoefficient and so on).
 function parseCalibration(text) {
-  const found = {};
-  for (const [k] of CAL_FIELDS) {
-    const m = text.match(new RegExp(k + `["']?\\s*(?:\\.set\\(|[:=,])\\s*([-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?)`));
-    if (m && validCal(k, +m[1])) found[k] = +m[1];
+  const found = {}, NUM = `([-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?)`;
+  const one = name => { const m = text.match(new RegExp(name + `["']?\\s*(?:\\.set\\(|[:=,])\\s*` + NUM)); return m ? +m[1] : undefined; };
+  const pair = (name, fn) => { const m = text.match(new RegExp(name + `\\.set\\(\\s*` + fn + `\\(\\s*` + NUM + `\\s*,\\s*` + NUM)); return m ? [+m[1], +m[2]] : null; };
+  for (const [k] of CAL_FIELDS) { const v = one(k); if (v !== undefined && validCal(k, v)) found[k] = v; }
+  const pairs = [
+    ['linearBrakeCoefficients', 'Matrix\\.diag', 'linearBrakeForward', 'linearBrakeStrafe'],
+    ['quadraticBrakeCoefficients', 'Matrix\\.diag', 'quadraticBrakeForward', 'quadraticBrakeStrafe'],
+    ['headingBrakeCoefficients', 'Vector2D\\.cartesian', 'headingBrakeLinear', 'headingBrakeQuadratic'],
+  ];
+  for (const [name, fn, k1, k2] of pairs) {
+    const v = pair(name, fn);
+    if (v) { if (validCal(k1, v[0])) found[k1] = v[0]; if (validCal(k2, v[1])) found[k2] = v[1]; }
   }
+  const aliases = { forwardBrakingLinearCoefficient: 'linearBrakeForward', strafeBrakingLinearCoefficient: 'linearBrakeStrafe',
+    forwardBrakingQuadraticCoefficient: 'quadraticBrakeForward', strafeBrakingQuadraticCoefficient: 'quadraticBrakeStrafe',
+    headingBrakingLinearCoefficient: 'headingBrakeLinear', headingBrakingQuadraticCoefficient: 'headingBrakeQuadratic' };
+  for (const [alias, k] of Object.entries(aliases)) { const v = one(alias); if (v !== undefined && validCal(k, v)) found[k] = v; }
   return found;
 }
 document.getElementById('calApply').onclick = e => {
