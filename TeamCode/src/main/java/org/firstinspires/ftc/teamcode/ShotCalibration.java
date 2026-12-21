@@ -36,6 +36,8 @@ public class ShotCalibration extends LinearOpMode {
     // After this long at one target speed the flywheel should be within REACH_FRACTION of it.
     public static double SPIN_UP_SEC = 3.0;
     public static double REACH_FRACTION = 0.9;
+    // Hold power is shown once the target has been unchanged this long and the wheel is at speed.
+    public static double HOLD_SETTLE_SEC = 4.0;
     // Camera distance: smoothed like the RPM, and forgotten after CAMERA_LOST_SEC without tags.
     public static double CAMERA_SMOOTHING = 0.2;
     public static double CAMERA_LOST_SEC = 0.5;
@@ -125,6 +127,12 @@ public class ShotCalibration extends LinearOpMode {
                         rpm, measuredRpm, rpm == 0 ? "  - flywheel OFF" : "");
                 if (gamepad1.square && !atSpeed) telemetry.addLine("Feed: waiting for the flywheel to get back up to speed");
                 telemetry.addData("Last shot", monitor.summary());
+                // Steady at speed for a while: the power now is what it takes to hold this speed.
+                if (atSpeed && now - rpmChangedAt > HOLD_SETTLE_SEC && !gamepad1.square) {
+                    double hold = robot.flywheel.getPower();
+                    telemetry.addData("Hold power", "%.0f %% at %.0f RPM -> KF_PER_RPM = %.2e (now %.2e)",
+                            100 * hold, rpm, hold / rpm, FlywheelController.KF_PER_RPM);
+                }
                 String flywheelProblem = flywheelProblem(rpm, measuredRpm, now - rpmChangedAt);
                 if (flywheelProblem != null) telemetry.addLine("!! " + flywheelProblem);
                 telemetry.addData("Battery", "%.1f V", robot.batteryVoltage());

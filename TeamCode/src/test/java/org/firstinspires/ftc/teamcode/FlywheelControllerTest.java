@@ -74,10 +74,10 @@ public class FlywheelControllerTest {
         state.velocity = 0;
         controller.setTargetRPM(1850);
         assertEquals(1.0, state.power, 0); // standing still: full power to spin up
-        // At speed (1850 RPM = 925 motor RPM = 801.7 ticks/s): the feed-forward, same as FLYWHEEL_F gave.
+        // At speed (1850 RPM = 925 motor RPM = 801.7 ticks/s): the feed-forward.
         state.velocity = 1850 / 60.0 * FlywheelController.ticksPerFlywheelRev();
         controller.setTargetRPM(1850);
-        assertEquals(15 * state.velocity / 32767, state.power, 0.01);
+        assertEquals(FlywheelController.KF_PER_RPM * 1850, state.power, 0.01);
         assertTrue(controller.atSpeed(0.03));
         controller.setTargetRPM(0);
         assertEquals(0, state.power, 0);
@@ -96,13 +96,14 @@ public class FlywheelControllerTest {
         for (int i = 0; i < 100; i++) integral = FlywheelController.controlStep(target, 1300, integral, 0.02)[1];
         assertEquals(0, integral, 0);
         // Back near the target: less than full power, and above target it backs off.
-        double near = FlywheelController.controlStep(target, 1820, 0, 0.02)[0];
+        double near = FlywheelController.controlStep(target, 1830, 0, 0.02)[0];
         double over = FlywheelController.controlStep(target, 1950, 0, 0.02)[0];
         assertTrue(near < 1.0);
         assertTrue(over < near);
-        // Close to target the integral slowly fixes a steady error, and is limited.
+        // Just below the target (1.1 %): no boost, the integral fixes the steady error, and is limited.
+        assertTrue(FlywheelController.controlStep(target, 1830, 0, 0.02)[0] < 1.0);
         integral = 0;
-        for (int i = 0; i < 100000; i++) integral = FlywheelController.controlStep(target, 1800, integral, 0.02)[1];
+        for (int i = 0; i < 100000; i++) integral = FlywheelController.controlStep(target, 1830, integral, 0.02)[1];
         assertEquals(FlywheelController.I_MAX_POWER, integral, 1e-9);
     }
 

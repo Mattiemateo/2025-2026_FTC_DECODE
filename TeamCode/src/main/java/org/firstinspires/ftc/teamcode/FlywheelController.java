@@ -33,16 +33,19 @@ public class FlywheelController {
     public static double FLYWHEEL_F = 15.0;
 
     // Own control.
-    // Power per flywheel RPM to hold a speed: the same as FLYWHEEL_F gave (0.37 power at 1850 RPM).
-    public static double KF_PER_RPM = FLYWHEEL_F * MOTOR_TICKS_PER_REV / GEAR_RATIO / 60.0 / 32767.0;
-    // Extra power per RPM too slow (0.05 power at 50 RPM).
-    public static double KP_PER_RPM = 0.001;
-    // Integral: power per RPM-second, only within INTEGRATE_WITHIN_FRACTION of the target.
-    public static double KI_PER_RPM_SEC = 0.0005;
+    // Power per flywheel RPM to hold a speed. 2026-12-21: the first try (0.37 at 1850, from the old
+    // FLYWHEEL_F) was too low: the wheel crawled from 1750 to 1850. Now 0.48 at 1850. Shot Calibration
+    // shows the measured value ("Hold power"): put that in here.
+    public static double KF_PER_RPM = 2.6e-4;
+    // Extra power per RPM too slow (0.1 power at 50 RPM).
+    public static double KP_PER_RPM = 0.002;
+    // Integral: power per RPM-second, only within INTEGRATE_WITHIN_FRACTION of the target. Fixes a
+    // wrong KF_PER_RPM (or a lower battery) within about a second.
+    public static double KI_PER_RPM_SEC = 0.004;
     public static double INTEGRATE_WITHIN_FRACTION = 0.05;
-    public static double I_MAX_POWER = 0.2;
+    public static double I_MAX_POWER = 0.4;
     // Further below the target than this (fraction): full power.
-    public static double BOOST_BELOW_FRACTION = 0.05;
+    public static double BOOST_BELOW_FRACTION = 0.02;
 
     private final DcMotorEx motor;
     private double targetRPM;
