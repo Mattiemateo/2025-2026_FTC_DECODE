@@ -20,7 +20,7 @@ public final class ShotTable {
         {31.5, 1750.0, 0.39}, //  80 cm
         {35.4, 1775.0, 0.41}, //  90 cm
         {39.4, 1800.0, 0.42}, // 100 cm
-        {47.2, 1900.0, 0.44}, // 120 cm
+        {47.2, 1850.0, 0.44}, // 120 cm
         {59.1, 2000.0, 0.48}, // 150 cm
         {70.9, 2100.0, 0.51}, // 180 cm
         {82.7, 2150.0, 0.55}, // 210 cm
@@ -28,7 +28,7 @@ public final class ShotTable {
     // Shifts every shot speed (table and manual DEFAULT_RPM) up or down, e.g. -50 when balls
     // bounce off the back wall of the CELL. Set with D-pad left/right in BIOBUZZ; kept until the
     // robot app restarts. Once a value works, fold it into ROWS and set this back to 0.
-    public static double RPM_TRIM = 0.0;
+    public static double RPM_TRIM = -10.0;
     public static double RPM_TRIM_STEP = 25.0;
     // How far beyond the first/last row auto-fire is still allowed.
     public static double INRANGE_MARGIN_IN = 6.0;
