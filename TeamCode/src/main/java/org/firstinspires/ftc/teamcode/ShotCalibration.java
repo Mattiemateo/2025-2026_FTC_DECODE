@@ -60,6 +60,7 @@ public class ShotCalibration extends LinearOpMode {
         double rpm = 0; // flywheel off until D-pad up
         double distance = START_DISTANCE_IN;
         double measuredRpm = 0; // smoothed: the table must hold the speed the flywheel really ran at
+        double averagePower = 0; // the power moves every loop; its average is what holds the speed
         boolean autoAim = false;
         boolean lastTriangle = false, lastCross = false, lastOptions = false;
         ShotMonitor monitor = new ShotMonitor();
@@ -109,6 +110,7 @@ public class ShotCalibration extends LinearOpMode {
                 robot.transfer.setPower(BiobuzzRobot.TRANSFER_POWER * feed);
                 monitor.update(rpm, robot.flywheel.getCurrentRPM(), robot.flywheel.getPower(), now);
                 measuredRpm += 0.1 * (robot.flywheel.getCurrentRPM() - measuredRpm);
+                averagePower += 0.02 * (robot.flywheel.getPower() - averagePower);
 
                 String row = tableRow(distance, measuredRpm, ShotTable.flightTime(distance))
                         + (cameraSeen ? String.format(Locale.US, " // camera %.1f", cameraDistance) : " // camera not seen");
@@ -129,8 +131,8 @@ public class ShotCalibration extends LinearOpMode {
                 telemetry.addData("Last shot", monitor.summary());
                 // Steady at speed for a while: the power now is what it takes to hold this speed.
                 if (atSpeed && now - rpmChangedAt > HOLD_SETTLE_SEC && !gamepad1.square) {
-                    double hold = robot.flywheel.getPower();
-                    telemetry.addData("Hold power", "%.0f %% at %.0f RPM -> KF_PER_RPM = %.2e (now %.2e)",
+                    double hold = averagePower;
+                    telemetry.addData("Hold power (average)", "%.0f %% at %.0f RPM -> KF_PER_RPM = %.2e (now %.2e)",
                             100 * hold, rpm, hold / rpm, FlywheelController.KF_PER_RPM);
                 }
                 String flywheelProblem = flywheelProblem(rpm, measuredRpm, now - rpmChangedAt);

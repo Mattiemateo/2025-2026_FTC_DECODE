@@ -14,6 +14,11 @@ import com.qualcomm.robotcore.hardware.PIDFCoefficients;
  *   - otherwise feed-forward (power for this speed) + P on the error + an integral that only
  *     builds up close to the target (no wind-up during a shot) and is limited to I_MAX_POWER.
  * USE_HUB_PIDF = true goes back to the old hub control (FLYWHEEL_P/I/D/F).
+ *
+ * The hub's velocity reading comes in steps of 20 ticks/s = 46 flywheel RPM (only 26 ticks per
+ * flywheel turn): at 1850 it reads 1800 or 1846, never in between. So the control works on a
+ * smoothed speed (SPEED_FILTER_SEC), and full power only kicks in well below the target, more
+ * than one step. getCurrentRPM() is the smoothed speed.
  */
 public class FlywheelController {
     // All RPM values in this class and in ShotTable are FLYWHEEL RPM, not motor RPM.
@@ -44,8 +49,15 @@ public class FlywheelController {
     public static double KI_PER_RPM_SEC = 0.004;
     public static double INTEGRATE_WITHIN_FRACTION = 0.05;
     public static double I_MAX_POWER = 0.4;
-    // Further below the target than this (fraction): full power.
-    public static double BOOST_BELOW_FRACTION = 0.02;
+    // Further below the target than this (fraction, on the raw reading): full power. More than one
+    // reading step (46 RPM = 2.5 % at 1850), else a reading of 1800 at a target of 1850 already
+    // gave full power and the speed chattered just under the target.
+    public static double BOOST_BELOW_FRACTION = 0.04;
+    // Smoothing of the speed reading (time constant, seconds).
+    public static double SPEED_FILTER_SEC = 0.1;
+
+    // Clock (nanoseconds); the tests replace it.
+    static java.util.function.LongSupplier clock = System::nanoTime;
 
     private final DcMotorEx motor;
     private double targetRPM;
@@ -53,6 +65,7 @@ public class FlywheelController {
     private double integral = 0; // power
     private double power = 0;
     private long lastNanos = -1;
+    private double smoothedRpm = Double.NaN;
 
     public FlywheelController(DcMotorEx motor) {
         this.motor = motor;
@@ -70,9 +83,11 @@ public class FlywheelController {
             throw new IllegalArgumentException("Flywheel RPM and encoder calibration must be valid");
         }
         targetRPM = Math.max(0, Math.min(rpm, MAX_RPM));
-        long now = System.nanoTime();
+        long now = clock.getAsLong();
         double dt = lastNanos < 0 ? 0 : Math.min(0.1, (now - lastNanos) / 1e9);
         lastNanos = now;
+        double raw = getRawRPM();
+        smoothedRpm = Double.isNaN(smoothedRpm) ? raw : smooth(smoothedRpm, raw, dt);
         if (targetRPM == 0) {
             integral = 0;
             power = 0;
@@ -85,20 +100,27 @@ public class FlywheelController {
             return;
         }
         setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER); // the encoder still counts; we do the control
-        double[] step = controlStep(targetRPM, getCurrentRPM(), integral, dt);
+        double[] step = controlStep(targetRPM, raw, smoothedRpm, integral, dt);
         power = step[0];
         integral = step[1];
         motor.setPower(power);
     }
 
+    /** Smoothed speed after one more reading. */
+    static double smooth(double smoothed, double raw, double dt) {
+        if (SPEED_FILTER_SEC <= 0) return raw;
+        return smoothed + (raw - smoothed) * dt / (SPEED_FILTER_SEC + dt);
+    }
+
     /**
      * One step of the own control: {power 0..1, new integral}. Pure, for the unit tests.
+     * rawRpm decides on full power; P and I work on the smoothed speed.
      */
-    static double[] controlStep(double targetRpm, double rpm, double integral, double dt) {
-        double error = targetRpm - rpm;
-        if (error > BOOST_BELOW_FRACTION * targetRpm) {
+    static double[] controlStep(double targetRpm, double rawRpm, double rpm, double integral, double dt) {
+        if (targetRpm - rawRpm > BOOST_BELOW_FRACTION * targetRpm) {
             return new double[] {1.0, integral}; // far too slow (a ball just went through): all in
         }
+        double error = targetRpm - rpm;
         if (Math.abs(error) <= INTEGRATE_WITHIN_FRACTION * targetRpm) {
             integral = Math.max(-I_MAX_POWER, Math.min(I_MAX_POWER, integral + KI_PER_RPM_SEC * error * dt));
         }
@@ -110,7 +132,13 @@ public class FlywheelController {
         return targetRPM;
     }
 
+    /** Smoothed flywheel speed (updated by setTargetRPM); the raw reading before the first call. */
     public double getCurrentRPM() {
+        return Double.isNaN(smoothedRpm) ? getRawRPM() : smoothedRpm;
+    }
+
+    /** The hub's reading, in steps of about 46 RPM. */
+    public double getRawRPM() {
         return motor.getVelocity() * 60.0 / ticksPerFlywheelRev();
     }
 
