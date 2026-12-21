@@ -763,6 +763,18 @@ public class TurretController {
         return ids;
     }
 
+    /**
+     * What the camera sees of our goal right now, auto-aim on or off: {horizontal distance (in),
+     * cluster height above the floor (in), tags used}, or null when no goal tags with 3D data are
+     * in view. Used by the shot calibration to compare the camera with the tape.
+     */
+    public double[] cameraGoalNow() {
+        if (limelight == null) return null;
+        ClusterFix fix = findCluster(limelight.getLatestResult());
+        if (fix == null || fix.horizontalIn <= 0) return null;
+        return new double[] {fix.horizontalIn, fix.heightAboveCameraIn + CAMERA_HEIGHT_IN, fix.tagCount};
+    }
+
     private ClusterFix findCluster(LLResult result) {
         if (result == null || !result.isValid()) return null;
         List<LLResultTypes.FiducialResult> fiducials = result.getFiducialResults();

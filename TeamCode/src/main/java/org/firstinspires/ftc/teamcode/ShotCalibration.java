@@ -36,6 +36,9 @@ public class ShotCalibration extends LinearOpMode {
     // After this long at one target speed the flywheel should be within REACH_FRACTION of it.
     public static double SPIN_UP_SEC = 3.0;
     public static double REACH_FRACTION = 0.9;
+    // Camera distance: smoothed like the RPM, and forgotten after CAMERA_LOST_SEC without tags.
+    public static double CAMERA_SMOOTHING = 0.2;
+    public static double CAMERA_LOST_SEC = 0.5;
 
     private final BiobuzzRobot robot = new BiobuzzRobot();
 
@@ -60,6 +63,8 @@ public class ShotCalibration extends LinearOpMode {
         Repeat up = new Repeat(), down = new Repeat(), left = new Repeat(), right = new Repeat();
         List<String> saved = new ArrayList<>();
         double rpmChangedAt = 0;
+        double cameraDistance = 0, lastCameraAt = -1;
+        boolean cameraSeen = false;
 
         try {
             while (opModeIsActive()) {
@@ -74,8 +79,16 @@ public class ShotCalibration extends LinearOpMode {
                 if (right.fires(gamepad1.dpad_right, now)) distance += DISTANCE_STEP_IN;
                 if (left.fires(gamepad1.dpad_left, now)) distance = Math.max(0, distance - DISTANCE_STEP_IN);
                 if (gamepad1.triangle && !lastTriangle) autoAim = !autoAim;
-                double cameraDistance = robot.turret.getGoalDistanceIn();
-                if (gamepad1.options && !lastOptions && cameraDistance > 0) distance = Math.round(cameraDistance);
+                // Read the camera directly: auto-aim's own distance only updates while auto-aim is on.
+                double[] camera = robot.turret.cameraGoalNow();
+                if (camera != null) {
+                    cameraDistance = cameraSeen ? cameraDistance + CAMERA_SMOOTHING * (camera[0] - cameraDistance) : camera[0];
+                    cameraSeen = true;
+                    lastCameraAt = now;
+                } else if (now - lastCameraAt > CAMERA_LOST_SEC) {
+                    cameraSeen = false;
+                }
+                if (gamepad1.options && !lastOptions && cameraSeen) distance = Math.round(cameraDistance);
 
                 lastTriangle = gamepad1.triangle;
                 lastOptions = gamepad1.options;
@@ -89,7 +102,8 @@ public class ShotCalibration extends LinearOpMode {
                 robot.transfer.setPower(BiobuzzRobot.TRANSFER_POWER * BIOBUZZ.buttonAxis(gamepad1.square, gamepad1.circle));
                 measuredRpm += 0.1 * (robot.flywheel.getCurrentRPM() - measuredRpm);
 
-                String row = tableRow(distance, measuredRpm, ShotTable.flightTime(distance));
+                String row = tableRow(distance, measuredRpm, ShotTable.flightTime(distance))
+                        + (cameraSeen ? String.format(Locale.US, " // camera %.1f", cameraDistance) : " // camera not seen");
                 if (gamepad1.cross && !lastCross) {
                     saved.add(row);
                     RobotLog.i("ShotCalibration row: " + row);
@@ -97,8 +111,9 @@ public class ShotCalibration extends LinearOpMode {
                 lastCross = gamepad1.cross;
 
                 telemetry.addData("Distance (your tape)", "%.0f in   (D-pad left/right)", distance);
-                telemetry.addData("Camera distance", cameraDistance > 0
-                        ? String.format(Locale.US, "%.0f in  (Options: use it)", cameraDistance)
+                telemetry.addData("Camera distance", cameraSeen
+                        ? String.format(Locale.US, "%.1f in, goal %.0f in high, %d tags  (Options: use it)",
+                            cameraDistance, camera != null ? camera[1] : Double.NaN, camera != null ? (int) camera[2] : 0)
                         : "not seen (fine - use the tape)");
                 telemetry.addData("RPM target / measured avg", "%.0f / %.0f   (D-pad up/down, hold to repeat)%s",
                         rpm, measuredRpm, rpm == 0 ? "  - flywheel OFF" : "");
