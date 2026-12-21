@@ -20,7 +20,7 @@ import java.util.Locale;
  * L1 / R1: turn the turret | Triangle: auto-aim on/off (starts OFF)
  * D-pad up / down: RPM +/- RPM_STEP (flywheel starts OFF; hold to repeat)
  * D-pad left / right: distance -/+ DISTANCE_STEP_IN (hold to repeat)
- * Square: feed (shoot) | Circle: transfer reverse | R2 / L2: intake in / out
+ * Square: feed (shoot), only while the flywheel is up to speed | Circle: transfer reverse | R2 / L2: intake in / out
  * Cross: save this row (distance + measured RPM) | Options: take the distance from the camera
  * Left stick / right stick X: drive slowly into position
  */
@@ -60,6 +60,7 @@ public class ShotCalibration extends LinearOpMode {
         double measuredRpm = 0; // smoothed: the table must hold the speed the flywheel really ran at
         boolean autoAim = false;
         boolean lastTriangle = false, lastCross = false, lastOptions = false;
+        ShotMonitor monitor = new ShotMonitor();
         Repeat up = new Repeat(), down = new Repeat(), left = new Repeat(), right = new Repeat();
         List<String> saved = new ArrayList<>();
         double rpmChangedAt = 0;
@@ -99,7 +100,12 @@ public class ShotCalibration extends LinearOpMode {
                 robot.turret.update();
 
                 robot.flywheel.setTargetRPM(rpm);
-                robot.transfer.setPower(BiobuzzRobot.TRANSFER_POWER * BIOBUZZ.buttonAxis(gamepad1.square, gamepad1.circle));
+                // Feed only at speed, like auto-aim shooting in a match: every ball leaves at the same speed.
+                boolean atSpeed = robot.flywheel.atSpeed(BIOBUZZ.RPM_TOLERANCE);
+                double feed = BIOBUZZ.buttonAxis(gamepad1.square, gamepad1.circle);
+                if (feed > 0 && !atSpeed) feed = 0;
+                robot.transfer.setPower(BiobuzzRobot.TRANSFER_POWER * feed);
+                monitor.update(rpm, robot.flywheel.getCurrentRPM(), robot.flywheel.getPower(), now);
                 measuredRpm += 0.1 * (robot.flywheel.getCurrentRPM() - measuredRpm);
 
                 String row = tableRow(distance, measuredRpm, ShotTable.flightTime(distance))
@@ -117,6 +123,8 @@ public class ShotCalibration extends LinearOpMode {
                         : "not seen (fine - use the tape)");
                 telemetry.addData("RPM target / measured avg", "%.0f / %.0f   (D-pad up/down, hold to repeat)%s",
                         rpm, measuredRpm, rpm == 0 ? "  - flywheel OFF" : "");
+                if (gamepad1.square && !atSpeed) telemetry.addLine("Feed: waiting for the flywheel to get back up to speed");
+                telemetry.addData("Last shot", monitor.summary());
                 String flywheelProblem = flywheelProblem(rpm, measuredRpm, now - rpmChangedAt);
                 if (flywheelProblem != null) telemetry.addLine("!! " + flywheelProblem);
                 telemetry.addData("Battery", "%.1f V", robot.batteryVoltage());
@@ -129,6 +137,63 @@ public class ShotCalibration extends LinearOpMode {
             }
         } finally {
             robot.stopAll();
+        }
+    }
+
+    /**
+     * What each shot does to the flywheel: how far the speed drops, how long it takes to get back
+     * within tolerance, the motor power meanwhile, and how far it overshoots afterwards. Power near
+     * 100 % during recovery means the motor is the limit (hardware); well below means the control can
+     * push harder (FlywheelController.KP_PER_RPM / BOOST_BELOW_FRACTION).
+     */
+    static final class ShotMonitor {
+        public static double OVERSHOOT_WATCH_SEC = 1.0;
+        private boolean inDip = false;
+        private double dipStart, minRpm, powerSum;
+        private int powerSamples;
+        private double recoveredAt = Double.NaN, peakRpm;
+        private String last = "no shot yet";
+
+        void update(double targetRpm, double rpm, double power, double now) {
+            if (targetRpm <= 0) {
+                inDip = false;
+                return;
+            }
+            double tolerance = BIOBUZZ.RPM_TOLERANCE * targetRpm;
+            if (!inDip && rpm < targetRpm - tolerance && !Double.isNaN(recoveredAt)) {
+                inDip = true; // was up to speed, now pulled down: a ball went through
+                dipStart = now;
+                minRpm = rpm;
+                powerSum = 0;
+                powerSamples = 0;
+            }
+            if (inDip) {
+                minRpm = Math.min(minRpm, rpm);
+                powerSum += power;
+                powerSamples++;
+                if (rpm >= targetRpm - tolerance) {
+                    inDip = false;
+                    recoveredAt = now;
+                    peakRpm = rpm;
+                    last = format(targetRpm, now);
+                }
+            } else if (Double.isNaN(recoveredAt) && Math.abs(rpm - targetRpm) <= tolerance) {
+                recoveredAt = now; // first time at speed: from now on a drop counts as a shot
+                peakRpm = rpm;
+            } else if (!Double.isNaN(recoveredAt) && now - recoveredAt < OVERSHOOT_WATCH_SEC && rpm > peakRpm) {
+                peakRpm = rpm;
+                last = format(targetRpm, now);
+            }
+        }
+
+        private String format(double targetRpm, double now) {
+            return String.format(Locale.US, "dropped to %.0f (-%.0f %%), back in %.2f s at %.0f %% power, peak %.0f",
+                minRpm, 100 * (targetRpm - minRpm) / targetRpm, recoveredAt - dipStart,
+                100 * (powerSamples > 0 ? powerSum / powerSamples : 0), peakRpm);
+        }
+
+        String summary() {
+            return inDip ? String.format(Locale.US, "recovering, %.0f so far", minRpm) : last;
         }
     }
 
@@ -162,7 +227,7 @@ public class ShotCalibration extends LinearOpMode {
         }
         if (secondsAtTarget > SPIN_UP_SEC && measuredRpm < REACH_FRACTION * targetRpm) {
             return String.format(Locale.US, "Flywheel stuck at %.0f of %.0f RPM: check FlywheelController.GEAR_RATIO "
-                + "and FLYWHEEL_F/P for the new shooter, and the battery.", measuredRpm, targetRpm);
+                + "and KF_PER_RPM for the new shooter, and the battery.", measuredRpm, targetRpm);
         }
         return null;
     }

@@ -34,7 +34,16 @@ public class FlywheelControllerTest {
     }
 
     @Test
-    public void controlsEncoderVelocityWithLastSeasonsCalibrationAndCoastsWhenOff() {
+    public void hubPidfModeControlsEncoderVelocityWithLastSeasonsCalibrationAndCoastsWhenOff() {
+        FlywheelController.USE_HUB_PIDF = true;
+        try {
+            hubPidfMode();
+        } finally {
+            FlywheelController.USE_HUB_PIDF = false;
+        }
+    }
+
+    private void hubPidfMode() {
         MotorState state = new MotorState();
         FlywheelController controller = new FlywheelController(state.motor());
         assertEquals(DcMotor.RunMode.RUN_USING_ENCODER, state.mode);
@@ -57,7 +66,57 @@ public class FlywheelControllerTest {
     }
 
     @Test
+    public void ownControlRunsOnPowerAndCoastsWhenOff() {
+        MotorState state = new MotorState();
+        FlywheelController controller = new FlywheelController(state.motor());
+        assertEquals(DcMotor.RunMode.RUN_WITHOUT_ENCODER, state.mode);
+        assertEquals(DcMotor.ZeroPowerBehavior.FLOAT, state.zeroPowerBehavior);
+        state.velocity = 0;
+        controller.setTargetRPM(1850);
+        assertEquals(1.0, state.power, 0); // standing still: full power to spin up
+        // At speed (1850 RPM = 925 motor RPM = 801.7 ticks/s): the feed-forward, same as FLYWHEEL_F gave.
+        state.velocity = 1850 / 60.0 * FlywheelController.ticksPerFlywheelRev();
+        controller.setTargetRPM(1850);
+        assertEquals(15 * state.velocity / 32767, state.power, 0.01);
+        assertTrue(controller.atSpeed(0.03));
+        controller.setTargetRPM(0);
+        assertEquals(0, state.power, 0);
+        assertEquals(0, controller.getTargetRPM(), 0);
+    }
+
+    @Test
+    public void ownControlRecoversAtFullPowerAndDoesNotWindUpDuringAShot() {
+        double target = 1850;
+        // A ball pulls the speed down to 1200: full power, integral untouched.
+        double[] s = FlywheelController.controlStep(target, 1200, 0.05, 0.02);
+        assertEquals(1.0, s[0], 0);
+        assertEquals(0.05, s[1], 0);
+        // A long dip doesn't build up the integral (that caused the 2100 RPM overshoot).
+        double integral = 0;
+        for (int i = 0; i < 100; i++) integral = FlywheelController.controlStep(target, 1300, integral, 0.02)[1];
+        assertEquals(0, integral, 0);
+        // Back near the target: less than full power, and above target it backs off.
+        double near = FlywheelController.controlStep(target, 1820, 0, 0.02)[0];
+        double over = FlywheelController.controlStep(target, 1950, 0, 0.02)[0];
+        assertTrue(near < 1.0);
+        assertTrue(over < near);
+        // Close to target the integral slowly fixes a steady error, and is limited.
+        integral = 0;
+        for (int i = 0; i < 100000; i++) integral = FlywheelController.controlStep(target, 1800, integral, 0.02)[1];
+        assertEquals(FlywheelController.I_MAX_POWER, integral, 1e-9);
+    }
+
+    @Test
     public void clampsSpeedAndRejectsInvalidTargetsBeforeSendingMotorCommands() {
+        FlywheelController.USE_HUB_PIDF = true;
+        try {
+            clampsAndRejects();
+        } finally {
+            FlywheelController.USE_HUB_PIDF = false;
+        }
+    }
+
+    private void clampsAndRejects() {
         MotorState state = new MotorState();
         FlywheelController controller = new FlywheelController(state.motor());
         controller.setTargetRPM(9000);

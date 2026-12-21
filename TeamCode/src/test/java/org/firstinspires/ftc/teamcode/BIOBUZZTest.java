@@ -391,6 +391,25 @@ public class BIOBUZZTest {
     }
 
     @Test
+    public void shotMonitorMeasuresTheDropRecoveryAndOvershoot() {
+        ShotCalibration.ShotMonitor m = new ShotCalibration.ShotMonitor();
+        m.update(1850, 0, 1.0, 0.0); // spinning up: not a shot
+        m.update(1850, 1000, 1.0, 1.0);
+        assertEquals("no shot yet", m.summary());
+        m.update(1850, 1850, 0.4, 2.0); // at speed
+        m.update(1850, 1500, 1.0, 2.1); // a ball goes through
+        m.update(1850, 1200, 1.0, 2.2);
+        assertTrue(m.summary().startsWith("recovering"));
+        m.update(1850, 1840, 1.0, 2.6); // back within 3 %
+        m.update(1850, 2100, 0.2, 2.8); // overshoot
+        String s = m.summary();
+        assertTrue(s, s.contains("dropped to 1200"));
+        assertTrue(s, s.contains("back in 0.50 s"));
+        assertTrue(s, s.contains("100 % power"));
+        assertTrue(s, s.contains("peak 2100"));
+    }
+
+    @Test
     public void heldDpadRepeatsAfterAShortPause() {
         ShotCalibration.Repeat r = new ShotCalibration.Repeat();
         assertTrue(r.fires(true, 0.0)); // press = one step

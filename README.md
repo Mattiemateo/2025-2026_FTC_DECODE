@@ -42,7 +42,7 @@ The alliance sets the odometry start spot and which HIVE auto-aim targets. Witho
 | Right / left trigger | Intake in / out (60% maximum) |
 | Hold Cross / Circle | Transfer forward / reverse (90%) |
 | Hold Square, auto-aim ON | **Shoot:** the transfer feeds only while the turret is on target (2°), the **measured** flywheel speed is within 3% of the shot-table RPM (with a low battery the real speed can lag the target), the goal was seen in the last 0.2 s, the distance is inside the shot table, and the goal is not behind the turret's blind spot. The aim check follows the turret's real path, so it does not fire while the turret swings the long way round. Telemetry `Shot` shows READY or what it waits for. |
-| Hold Square, auto-aim OFF | Flywheel at `DEFAULT_RPM` (1800, right for about 1 m); release to coast |
+| Hold Square, auto-aim OFF | Flywheel at `DEFAULT_RPM` (1800, right for about 1 m); release to coast. While Square is held, Cross (feed) waits until the flywheel is back within 3 % of its speed after each shot |
 | D-pad left / right | Shot speed trim (`ShotTable.RPM_TRIM`) -/+ 25 RPM, added to every shot: the shot table and `DEFAULT_RPM`. Lower it when balls bounce off the back wall of the CELL. Kept until the robot app restarts; fold a good value into `ShotTable.ROWS` and set the trim back to 0 |
 | Hold Right / Left bumper | Turn turret (80°/s, encoder speed control); release to hold position |
 | Triangle | Toggle auto-aim on/off (starts off; bumpers are ignored while it is on). While on, the flywheel pre-spins to the RPM for the current distance. |
@@ -99,6 +99,7 @@ Auto-aim tracks the robot pose with Pedro's two-pod + IMU localizer and points t
 | `MANUAL_SPEED_DEG_PER_SEC` (80) | `TurretController` | Bumper turret speed |
 | `AIM_MAX_POWER` (0.8), `GYRO_LEAD_SEC` (0.05) | `TurretController` | Auto-aim speed and turn-rate lead |
 | `DEFAULT_RPM` (1800), `GEAR_RATIO` (2.0) | `FlywheelController` | Flywheel speed; all RPM values (also `ShotTable`) are flywheel RPM. The flywheel is geared up 2:1 from its motor (since 2026-11-08); `GEAR_RATIO` converts to motor encoder ticks. Retune `FLYWHEEL_P`/`F` if it struggles to hold speed. |
+| `KF_PER_RPM`, `KP_PER_RPM`, `KI_PER_RPM_SEC`, `BOOST_BELOW_FRACTION` (5 %) | `FlywheelController` | Flywheel speed control, run every loop by the code (since 2026-12-21; the hub's own PIDF let the speed sag from 1850 to 1200 in a burst and then overshoot to 2100). More than 5 % too slow: full power. Otherwise feed-forward (same as the old `FLYWHEEL_F`) + P + an integral that only builds up within 5 % of the target. `USE_HUB_PIDF = true` goes back to the old hub control. Shot Calibration's `Last shot` line shows the drop, recovery time and power per shot: about 100 % power while recovering means the motor is the limit (hardware: heavier wheel, less compression, less gearing, second motor). |
 | `DRIVE_SCALE` / `INTAKE_POWER`, `TRANSFER_POWER` | `BIOBUZZ` / `BiobuzzRobot` | Drive and mechanism power |
 | `AIM_TOLERANCE_DEG` (2), `RPM_TOLERANCE` (0.03), `MAX_TARGET_AGE_SEC` (0.2) | `BIOBUZZ` | Auto-fire checks |
 | `ShotTable.ROWS`, `CAMERA_PITCH_DEG` (35), `LEAD_GAIN` (1.0) | `ShotTable` / `TurretController` | Shot speed per distance, camera tilt, moving-shot lead |

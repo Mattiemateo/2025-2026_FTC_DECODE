@@ -145,12 +145,16 @@ public class BIOBUZZ extends LinearOpMode {
                     }
                 } else {
                     robot.flywheel.setTargetRPM(gamepad1.square ? manualRpm() : 0);
-                    robot.transfer.setPower(manualTransfer);
+                    // With the flywheel on, feeding (Cross) waits until it is back up to speed after a
+                    // shot, so every ball leaves at the same speed. Reverse (Circle) always works.
+                    boolean waitForFlywheel = gamepad1.square && manualTransfer > 0
+                            && !robot.flywheel.atSpeed(RPM_TOLERANCE);
+                    robot.transfer.setPower(waitForFlywheel ? 0 : manualTransfer);
                 }
 
                 telemetry.addData("Auto-aim", autoAim ? "ON" : "OFF");
-                telemetry.addData("Flywheel RPM (target/measured)", "%.0f / %.0f",
-                        robot.flywheel.getTargetRPM(), robot.flywheel.getCurrentRPM());
+                telemetry.addData("Flywheel RPM (target/measured)", "%.0f / %.0f  (power %.0f %%)",
+                        robot.flywheel.getTargetRPM(), robot.flywheel.getCurrentRPM(), 100 * robot.flywheel.getPower());
                 telemetry.addData("Shot speed trim", "%+.0f RPM   (D-pad left/right)", ShotTable.RPM_TRIM);
                 telemetry.addData("Battery", "%.1f V", robot.batteryVoltage());
                 telemetry.update();

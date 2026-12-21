@@ -4,6 +4,17 @@ import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.PIDFCoefficients;
 
+/**
+ * Flywheel speed control. Call setTargetRPM every loop: each call is one step of the control.
+ *
+ * Own control (default): the hub's velocity PIDF let the speed sag far during a burst of shots
+ * (1850 -> 1200) and then overshot (-> 2100): its P was too weak to push back, so its I wound up
+ * while the speed was low and drove the wheel too fast afterwards. Now:
+ *   - more than BOOST_BELOW_FRACTION below target: full power, recover as fast as the motor can;
+ *   - otherwise feed-forward (power for this speed) + P on the error + an integral that only
+ *     builds up close to the target (no wind-up during a shot) and is limited to I_MAX_POWER.
+ * USE_HUB_PIDF = true goes back to the old hub control (FLYWHEEL_P/I/D/F).
+ */
 public class FlywheelController {
     // All RPM values in this class and in ShotTable are FLYWHEEL RPM, not motor RPM.
     // Encoder ticks per MOTOR revolution (last season's calibration, motor was direct to the flywheel).
@@ -13,31 +24,83 @@ public class FlywheelController {
     // Manual shooting (auto-aim off): 1800 = the shot-table speed for about 1 m (100 cm).
     public static double DEFAULT_RPM = 1800.0;
     public static double MAX_RPM = 6000.0; // flywheel
+
+    public static boolean USE_HUB_PIDF = false;
+    // Hub velocity PIDF (only with USE_HUB_PIDF).
     public static double FLYWHEEL_P = 9.0;
     public static double FLYWHEEL_I = 0.5;
     public static double FLYWHEEL_D = 0.0;
     public static double FLYWHEEL_F = 15.0;
 
+    // Own control.
+    // Power per flywheel RPM to hold a speed: the same as FLYWHEEL_F gave (0.37 power at 1850 RPM).
+    public static double KF_PER_RPM = FLYWHEEL_F * MOTOR_TICKS_PER_REV / GEAR_RATIO / 60.0 / 32767.0;
+    // Extra power per RPM too slow (0.05 power at 50 RPM).
+    public static double KP_PER_RPM = 0.001;
+    // Integral: power per RPM-second, only within INTEGRATE_WITHIN_FRACTION of the target.
+    public static double KI_PER_RPM_SEC = 0.0005;
+    public static double INTEGRATE_WITHIN_FRACTION = 0.05;
+    public static double I_MAX_POWER = 0.2;
+    // Further below the target than this (fraction): full power.
+    public static double BOOST_BELOW_FRACTION = 0.05;
+
     private final DcMotorEx motor;
     private double targetRPM;
+    private DcMotor.RunMode mode;
+    private double integral = 0; // power
+    private double power = 0;
+    private long lastNanos = -1;
 
     public FlywheelController(DcMotorEx motor) {
         this.motor = motor;
         motor.setPower(0);
         motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         motor.setPIDFCoefficients(DcMotor.RunMode.RUN_USING_ENCODER,
                 new PIDFCoefficients(FLYWHEEL_P, FLYWHEEL_I, FLYWHEEL_D, FLYWHEEL_F));
+        setMode(USE_HUB_PIDF ? DcMotor.RunMode.RUN_USING_ENCODER : DcMotor.RunMode.RUN_WITHOUT_ENCODER);
     }
 
+    /** Set the speed and run one control step. Call it every loop, also when the target is unchanged. */
     public void setTargetRPM(double rpm) {
         double ticksPerRev = ticksPerFlywheelRev();
         if (!Double.isFinite(rpm) || !Double.isFinite(ticksPerRev) || ticksPerRev <= 0) {
             throw new IllegalArgumentException("Flywheel RPM and encoder calibration must be valid");
         }
         targetRPM = Math.max(0, Math.min(rpm, MAX_RPM));
-        if (targetRPM == 0) motor.setPower(0); // Cut power so FLOAT can coast instead of braking to zero RPM.
-        else motor.setVelocity(targetRPM * ticksPerRev / 60.0);
+        long now = System.nanoTime();
+        double dt = lastNanos < 0 ? 0 : Math.min(0.1, (now - lastNanos) / 1e9);
+        lastNanos = now;
+        if (targetRPM == 0) {
+            integral = 0;
+            power = 0;
+            motor.setPower(0); // Cut power so FLOAT can coast instead of braking to zero RPM.
+            return;
+        }
+        if (USE_HUB_PIDF) {
+            setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            motor.setVelocity(targetRPM * ticksPerRev / 60.0);
+            return;
+        }
+        setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER); // the encoder still counts; we do the control
+        double[] step = controlStep(targetRPM, getCurrentRPM(), integral, dt);
+        power = step[0];
+        integral = step[1];
+        motor.setPower(power);
+    }
+
+    /**
+     * One step of the own control: {power 0..1, new integral}. Pure, for the unit tests.
+     */
+    static double[] controlStep(double targetRpm, double rpm, double integral, double dt) {
+        double error = targetRpm - rpm;
+        if (error > BOOST_BELOW_FRACTION * targetRpm) {
+            return new double[] {1.0, integral}; // far too slow (a ball just went through): all in
+        }
+        if (Math.abs(error) <= INTEGRATE_WITHIN_FRACTION * targetRpm) {
+            integral = Math.max(-I_MAX_POWER, Math.min(I_MAX_POWER, integral + KI_PER_RPM_SEC * error * dt));
+        }
+        double p = KF_PER_RPM * targetRpm + KP_PER_RPM * error + integral;
+        return new double[] {Math.max(0, Math.min(1, p)), integral};
     }
 
     public double getTargetRPM() {
@@ -46,6 +109,23 @@ public class FlywheelController {
 
     public double getCurrentRPM() {
         return motor.getVelocity() * 60.0 / ticksPerFlywheelRev();
+    }
+
+    /** Motor power the own control is sending (0..1); 0 with the hub PIDF. */
+    public double getPower() {
+        return power;
+    }
+
+    /** Within tolerance (fraction) of a non-zero target. */
+    public boolean atSpeed(double tolerance) {
+        return targetRPM > 0 && Math.abs(getCurrentRPM() - targetRPM) <= tolerance * targetRPM;
+    }
+
+    private void setMode(DcMotor.RunMode m) {
+        if (m != mode) {
+            motor.setMode(m);
+            mode = m;
+        }
     }
 
     /** Motor encoder ticks per flywheel revolution, through the gearing. */
