@@ -382,6 +382,15 @@ public class BIOBUZZTest {
     }
 
     @Test
+    public void shotCalibrationWarnsWhenTheFlywheelMisbehaves() {
+        assertNull(ShotCalibration.flywheelProblem(0, 0, 10)); // off
+        assertNull(ShotCalibration.flywheelProblem(2000, 500, 1)); // still spinning up
+        assertNull(ShotCalibration.flywheelProblem(2000, 1950, 10)); // fine
+        assertTrue(ShotCalibration.flywheelProblem(2000, -800, 1).contains("BACKWARDS"));
+        assertTrue(ShotCalibration.flywheelProblem(2000, 1000, 10).contains("GEAR_RATIO"));
+    }
+
+    @Test
     public void heldDpadRepeatsAfterAShortPause() {
         ShotCalibration.Repeat r = new ShotCalibration.Repeat();
         assertTrue(r.fires(true, 0.0)); // press = one step

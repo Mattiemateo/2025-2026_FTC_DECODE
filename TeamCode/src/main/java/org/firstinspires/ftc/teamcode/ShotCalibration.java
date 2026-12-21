@@ -12,7 +12,9 @@ import java.util.Locale;
  * the RPM until shots go in, and save the row. The camera is not needed.
  *
  * Distance = horizontal floor distance from the turret to the point right under the middle of the
- * goal's tag sticker (that is what the robot measures in a match), in inches.
+ * goal's tag sticker (that is what the robot measures in a match), in inches. Shoot straight on
+ * (looking along the field's long axis, like Auto 1 from C1): TeleOp softens angled shots itself
+ * (TurretController.ANGLED_SHOT_SHORTEN), so a table measured at an angle would come out too soft.
  *
  * During INIT: Circle = RED, Cross = BLUE (only matters if you use auto-aim or the camera check).
  * L1 / R1: turn the turret | Triangle: auto-aim on/off (starts OFF)
@@ -31,6 +33,9 @@ public class ShotCalibration extends LinearOpMode {
     // Holding a D-pad button repeats its step: first repeat after REPEAT_DELAY_SEC, then every REPEAT_EVERY_SEC.
     public static double REPEAT_DELAY_SEC = 0.4;
     public static double REPEAT_EVERY_SEC = 0.1;
+    // After this long at one target speed the flywheel should be within REACH_FRACTION of it.
+    public static double SPIN_UP_SEC = 3.0;
+    public static double REACH_FRACTION = 0.9;
 
     private final BiobuzzRobot robot = new BiobuzzRobot();
 
@@ -54,6 +59,7 @@ public class ShotCalibration extends LinearOpMode {
         boolean lastTriangle = false, lastCross = false, lastOptions = false;
         Repeat up = new Repeat(), down = new Repeat(), left = new Repeat(), right = new Repeat();
         List<String> saved = new ArrayList<>();
+        double rpmChangedAt = 0;
 
         try {
             while (opModeIsActive()) {
@@ -61,8 +67,10 @@ public class ShotCalibration extends LinearOpMode {
                 robot.intake.setPower(BiobuzzRobot.INTAKE_POWER * (gamepad1.right_trigger - gamepad1.left_trigger));
 
                 double now = getRuntime();
+                double before = rpm;
                 if (up.fires(gamepad1.dpad_up, now)) rpm = Math.min(FlywheelController.MAX_RPM, rpm + RPM_STEP);
                 if (down.fires(gamepad1.dpad_down, now)) rpm = Math.max(0, rpm - RPM_STEP);
+                if (rpm != before) rpmChangedAt = now;
                 if (right.fires(gamepad1.dpad_right, now)) distance += DISTANCE_STEP_IN;
                 if (left.fires(gamepad1.dpad_left, now)) distance = Math.max(0, distance - DISTANCE_STEP_IN);
                 if (gamepad1.triangle && !lastTriangle) autoAim = !autoAim;
@@ -94,6 +102,8 @@ public class ShotCalibration extends LinearOpMode {
                         : "not seen (fine - use the tape)");
                 telemetry.addData("RPM target / measured avg", "%.0f / %.0f   (D-pad up/down, hold to repeat)%s",
                         rpm, measuredRpm, rpm == 0 ? "  - flywheel OFF" : "");
+                String flywheelProblem = flywheelProblem(rpm, measuredRpm, now - rpmChangedAt);
+                if (flywheelProblem != null) telemetry.addLine("!! " + flywheelProblem);
                 telemetry.addData("Battery", "%.1f V", robot.batteryVoltage());
                 telemetry.addData("Turret", "%s, %.0f°", autoAim ? "auto-aim" : "manual (L1/R1)",
                         robot.turret.getCurrentAngle());
@@ -124,6 +134,22 @@ public class ShotCalibration extends LinearOpMode {
             wasDown = down;
             return fire;
         }
+    }
+
+    /**
+     * A warning when the flywheel isn't doing what it is told, or null. Catches a new shooter that
+     * spins the wrong way, or gearing that no longer matches FlywheelController.GEAR_RATIO.
+     */
+    static String flywheelProblem(double targetRpm, double measuredRpm, double secondsAtTarget) {
+        if (targetRpm <= 0) return null;
+        if (measuredRpm < -100) {
+            return "Flywheel spins BACKWARDS: flip its direction in BiobuzzRobot (flywheelMotor.setDirection).";
+        }
+        if (secondsAtTarget > SPIN_UP_SEC && measuredRpm < REACH_FRACTION * targetRpm) {
+            return String.format(Locale.US, "Flywheel stuck at %.0f of %.0f RPM: check FlywheelController.GEAR_RATIO "
+                + "and FLYWHEEL_F/P for the new shooter, and the battery.", measuredRpm, targetRpm);
+        }
+        return null;
     }
 
     /** One ShotTable.ROWS line: {distance, measured RPM, flight time}. Flight time: measure on video. */
